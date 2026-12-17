@@ -73,6 +73,9 @@ class Branch(models.Model):
     name = models.CharField(max_length=160)
     address = models.CharField(max_length=255)
     maps_url = models.URLField(blank=True)
+    opening_time = models.TimeField(null=True, blank=True)
+    closing_time = models.TimeField(null=True, blank=True)
+    closed_days = models.JSONField(default=list, blank=True, null=True)
 
     def __str__(self):
         return self.name

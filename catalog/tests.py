@@ -1,3 +1,4 @@
+from datetime import time
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -7,7 +8,7 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import FCMDeviceToken
+from .models import Branch, Business, FCMDeviceToken
 
 
 class ApiTests(APITestCase):
@@ -301,3 +302,107 @@ class ApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(response.data["image"].endswith(".png"))
         self.assertNotIn("imageUrl", response.data)
+
+    def test_branch_hours_are_included_in_business_and_branch_apis(self):
+        business = Business.objects.create(name="VASL Designer Lounge")
+        Branch.objects.create(
+            id="moti-masjid",
+            business=business,
+            name="Moti Masjid",
+            address="Peer Gate, Bhopal",
+            opening_time=time(10, 0),
+            closing_time=time(21, 30),
+            closed_days=["sunday"],
+        )
+
+        business_response = self.client.get("/api/business")
+        branch_response = self.client.get("/api/branches")
+
+        expected_hours = {
+            "openingTime": "10:00:00",
+            "closingTime": "21:30:00",
+            "closedDays": ["sunday"],
+        }
+        self.assertEqual(business_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(branch_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {key: business_response.data["branches"][0][key] for key in expected_hours},
+            expected_hours,
+        )
+        self.assertEqual(
+            {key: branch_response.data[0][key] for key in expected_hours},
+            expected_hours,
+        )
+
+    def test_branch_api_validates_hours_and_closed_days(self):
+        user = get_user_model().objects.create_user(
+            email="branch-editor@example.com",
+            password="StrongPass!123",
+            is_staff=True,
+        )
+        Business.objects.create(name="VASL Designer Lounge")
+        self.client.force_authenticate(user=user)
+
+        missing_closing_time = self.client.post(
+            "/api/branches",
+            {
+                "id": "moti-masjid",
+                "name": "Moti Masjid",
+                "address": "Peer Gate, Bhopal",
+                "openingTime": "10:00:00",
+            },
+            format="json",
+        )
+        invalid_closed_day = self.client.post(
+            "/api/branches",
+            {
+                "id": "trilanga",
+                "name": "Trilanga",
+                "address": "Trilanga, Bhopal",
+                "openingTime": "10:00:00",
+                "closingTime": "21:30:00",
+                "closedDays": ["funday"],
+            },
+            format="json",
+        )
+
+        self.assertEqual(missing_closing_time.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(invalid_closed_day.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_branch_api_normalizes_closed_days_and_clears_hours(self):
+        user = get_user_model().objects.create_user(
+            email="branch-admin@example.com",
+            password="StrongPass!123",
+            is_staff=True,
+        )
+        Business.objects.create(name="VASL Designer Lounge")
+        self.client.force_authenticate(user=user)
+
+        create_response = self.client.post(
+            "/api/branches",
+            {
+                "id": "moti-masjid",
+                "name": "Moti Masjid",
+                "address": "Peer Gate, Bhopal",
+                "openingTime": "10:00",
+                "closingTime": "21:30",
+                "closedDays": ["sunday", "friday", "sunday"],
+            },
+            format="json",
+        )
+        self.assertEqual(create_response.status_code, status.HTTP_201_CREATED, create_response.data)
+        self.assertEqual(create_response.data["closedDays"], ["friday", "sunday"])
+
+        patch_response = self.client.patch(
+            "/api/branches/moti-masjid",
+            {
+                "openingTime": "",
+                "closingTime": "",
+                "closedDays": [],
+            },
+            format="json",
+        )
+        self.assertEqual(patch_response.status_code, status.HTTP_200_OK, patch_response.data)
+        self.assertIsNone(patch_response.data["openingTime"])
+        self.assertIsNone(patch_response.data["closingTime"])
+        self.assertEqual(patch_response.data["closedDays"], [])

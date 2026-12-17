@@ -1,4 +1,5 @@
 import os
+import ssl
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -56,18 +57,23 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
+MYSQL_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+MYSQL_OPTIONS = {
+    "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
+    "charset": "utf8mb4",
+}
+if MYSQL_HOST.lower().endswith(".tidbcloud.com"):
+    MYSQL_OPTIONS["ssl"] = ssl.create_default_context()
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.mysql",
         "NAME": os.getenv("MYSQL_DATABASE", "vasl"),
         "USER": os.getenv("MYSQL_USER", "root"),
         "PASSWORD": os.getenv("MYSQL_PASSWORD", ""),
-        "HOST": os.getenv("MYSQL_HOST", "127.0.0.1"),
+        "HOST": MYSQL_HOST,
         "PORT": os.getenv("MYSQL_PORT", "3306"),
-        "OPTIONS": {
-            "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
-            "charset": "utf8mb4",
-        },
+        "OPTIONS": MYSQL_OPTIONS,
     }
 }
 

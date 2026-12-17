@@ -61,11 +61,87 @@ class LoginSerializer(TokenObtainPairSerializer):
 
 
 class BranchSerializer(serializers.ModelSerializer):
+    DAY_ORDER = (
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    )
+
     mapsUrl = serializers.URLField(source="maps_url", required=False, allow_blank=True)
+    openingTime = serializers.TimeField(
+        source="opening_time",
+        required=False,
+        allow_null=True,
+    )
+    closingTime = serializers.TimeField(
+        source="closing_time",
+        required=False,
+        allow_null=True,
+    )
+    closedDays = serializers.ListField(
+        source="closed_days",
+        child=serializers.ChoiceField(choices=DAY_ORDER),
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = Branch
-        fields = ("id", "name", "address", "mapsUrl")
+        fields = (
+            "id",
+            "name",
+            "address",
+            "mapsUrl",
+            "openingTime",
+            "closingTime",
+            "closedDays",
+        )
+
+    def to_internal_value(self, data):
+        if hasattr(data, "copy"):
+            mutable_data = data.copy()
+        elif isinstance(data, dict):
+            mutable_data = dict(data)
+        else:
+            mutable_data = data
+
+        if isinstance(mutable_data, dict):
+            for field_name in ("openingTime", "closingTime"):
+                if mutable_data.get(field_name) == "":
+                    mutable_data[field_name] = None
+            if mutable_data.get("closedDays") is None and "closedDays" in mutable_data:
+                mutable_data["closedDays"] = []
+        return super().to_internal_value(mutable_data)
+
+    def validate_closedDays(self, value):
+        if not value:
+            return []
+        selected = {day.lower() for day in value}
+        return [day for day in self.DAY_ORDER if day in selected]
+
+    def validate(self, attrs):
+        opening_time = attrs.get(
+            "opening_time",
+            getattr(self.instance, "opening_time", None),
+        )
+        closing_time = attrs.get(
+            "closing_time",
+            getattr(self.instance, "closing_time", None),
+        )
+        if (opening_time is None) != (closing_time is None):
+            raise serializers.ValidationError(
+                {"openingTime": "Provide both opening and closing times."}
+            )
+        return attrs
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        representation["closedDays"] = representation["closedDays"] or []
+        return representation
 
 
 class BusinessSerializer(serializers.ModelSerializer):
