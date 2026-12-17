@@ -153,6 +153,10 @@ class EnquiryMessageCreateSerializer(serializers.Serializer):
     message = serializers.CharField(max_length=2000, trim_whitespace=True)
 
 
+class FCMDeviceTokenSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=512, trim_whitespace=True)
+
+
 class ReviewSerializer(serializers.ModelSerializer):
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)

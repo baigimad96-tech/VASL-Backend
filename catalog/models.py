@@ -155,6 +155,20 @@ class EnquiryMessage(models.Model):
         return f"Reply to enquiry {self.enquiry_id}"
 
 
+class FCMDeviceToken(models.Model):
+    user = models.ForeignKey(
+        "catalog.User",
+        related_name="fcm_device_tokens",
+        on_delete=models.CASCADE,
+    )
+    token = models.CharField(max_length=512, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"FCM token for user {self.user_id}"
+
+
 class Review(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

@@ -1,10 +1,13 @@
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
+
+from .models import FCMDeviceToken
 
 
 class ApiTests(APITestCase):
@@ -84,6 +87,74 @@ class ApiTests(APITestCase):
         self.client.force_authenticate(user=None)
         anonymous_list = self.client.get("/api/enquiries")
         self.assertEqual(anonymous_list.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_device_push_token_requires_authentication_and_can_be_removed(self):
+        token = "test-fcm-registration-token"
+        unauthenticated = self.client.post(
+            "/api/notifications/device-token",
+            {"token": token},
+            format="json",
+        )
+        self.assertEqual(unauthenticated.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        user = get_user_model().objects.create_user(
+            email="push-user@example.com",
+            password="StrongPass!123",
+        )
+        self.client.force_authenticate(user=user)
+        registered = self.client.post(
+            "/api/notifications/device-token",
+            {"token": token},
+            format="json",
+        )
+        self.assertEqual(registered.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertTrue(FCMDeviceToken.objects.filter(user=user, token=token).exists())
+
+        removed = self.client.delete(
+            "/api/notifications/device-token",
+            {"token": token},
+            format="json",
+        )
+        self.assertEqual(removed.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(FCMDeviceToken.objects.filter(token=token).exists())
+
+    @patch("catalog.views.send_push_to_users")
+    def test_enquiry_and_reply_push_the_other_party(self, send_push):
+        owner = get_user_model().objects.create_user(
+            email="push-owner@example.com",
+            password="StrongPass!123",
+        )
+        staff = get_user_model().objects.create_user(
+            email="push-staff@example.com",
+            password="StrongPass!123",
+            is_staff=True,
+        )
+        self.client.force_authenticate(user=owner)
+        with self.captureOnCommitCallbacks(execute=True):
+            enquiry = self.client.post(
+                "/api/enquiries",
+                {
+                    "name": "Owner",
+                    "email": "push-owner@example.com",
+                    "phone": "",
+                    "message": "Question",
+                },
+                format="json",
+            ).data
+        self.assertEqual(send_push.call_args.args[0], [staff.pk])
+        self.assertEqual(send_push.call_args.kwargs["title"], "New enquiry")
+
+        send_push.reset_mock()
+        self.client.force_authenticate(user=staff)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/enquiries/{enquiry['id']}/messages",
+                {"message": "We can help with that."},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(send_push.call_args.args[0], [owner.pk])
+        self.assertEqual(send_push.call_args.kwargs["title"], "VASL replied to your enquiry")
 
     def test_owner_and_admin_can_exchange_enquiry_messages(self):
         owner = get_user_model().objects.create_user(

@@ -1,5 +1,7 @@
-from django.shortcuts import get_object_or_404
+from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -9,7 +11,17 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Business, Branch, Category, Enquiry, EnquiryMessage, Product, Review, Slide
+from .models import (
+    Business,
+    Branch,
+    Category,
+    Enquiry,
+    EnquiryMessage,
+    FCMDeviceToken,
+    Product,
+    Review,
+    Slide,
+)
 from .permissions import EnquiryPermission, IsAdminOrReadOnly, ReviewPermission
 from .serializers import (
     BranchSerializer,
@@ -18,12 +30,38 @@ from .serializers import (
     EnquirySerializer,
     EnquiryMessageCreateSerializer,
     EnquiryMessageSerializer,
+    FCMDeviceTokenSerializer,
     ProductSerializer,
     ReviewSerializer,
     SignupSerializer,
     SlideSerializer,
     UserSerializer,
 )
+from .notifications import send_push_to_users
+
+User = get_user_model()
+
+
+class FCMDeviceTokenView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = FCMDeviceTokenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        FCMDeviceToken.objects.update_or_create(
+            token=serializer.validated_data["token"],
+            defaults={"user": request.user},
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def delete(self, request):
+        serializer = FCMDeviceTokenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        FCMDeviceToken.objects.filter(
+            token=serializer.validated_data["token"],
+            user=request.user,
+        ).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class SignupView(generics.CreateAPIView):
@@ -155,7 +193,20 @@ class EnquiryViewSet(viewsets.ModelViewSet):
         return queryset.filter(user=self.request.user)
 
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user, user_read_at=timezone.now())
+        enquiry = serializer.save(user=self.request.user, user_read_at=timezone.now())
+        staff_ids = list(
+            User.objects.filter(is_staff=True)
+            .exclude(pk=self.request.user.pk)
+            .values_list("pk", flat=True)
+        )
+        transaction.on_commit(
+            lambda: send_push_to_users(
+                staff_ids,
+                title="New enquiry",
+                body="A new customer enquiry was received.",
+                url="/enquiries",
+            )
+        )
 
     @action(detail=False, methods=["get"], url_path="unread-count")
     def unread_count(self, request):
@@ -206,6 +257,26 @@ class EnquiryViewSet(viewsets.ModelViewSet):
             enquiry=enquiry,
             sender=request.user,
             content=content,
+        )
+        if request.user.is_staff:
+            recipient_ids = [enquiry.user_id] if enquiry.user_id else []
+            title = "VASL replied to your enquiry"
+            body = "There is a new reply in your enquiry conversation."
+        else:
+            recipient_ids = list(
+                User.objects.filter(is_staff=True)
+                .exclude(pk=request.user.pk)
+                .values_list("pk", flat=True)
+            )
+            title = "New enquiry reply"
+            body = "A customer replied to an enquiry."
+        transaction.on_commit(
+            lambda: send_push_to_users(
+                recipient_ids,
+                title=title,
+                body=body,
+                url="/enquiries",
+            )
         )
         if request.user.is_staff:
             enquiry.admin_read_at = timezone.now()

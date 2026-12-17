@@ -10,6 +10,7 @@ from catalog.views import (
     BusinessView,
     CategoryViewSet,
     EnquiryViewSet,
+    FCMDeviceTokenView,
     ProductViewSet,
     ReviewViewSet,
     SlideViewSet,
@@ -27,6 +28,7 @@ router.register("reviews", ReviewViewSet)
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/business", BusinessView.as_view(), name="business"),
+    path("api/notifications/device-token", FCMDeviceTokenView.as_view(), name="fcm_device_token"),
     path("api/", include(router.urls)),
     path("api/auth/", include("catalog.auth_urls")),
 ]
